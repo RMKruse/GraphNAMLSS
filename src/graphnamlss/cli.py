@@ -67,6 +67,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     demo_robustness_parser.add_argument("--output", required=True)
 
+    spillover_parser = subparsers.add_parser(
+        "optimizer-spillover-diagnostic",
+        help=(
+            "Train optimizer-trained GraphNAMLSS on the Demo Fixture seeds and "
+            "summarize its spillover contrasts (synthetic, reported not enforced)."
+        ),
+    )
+    spillover_parser.add_argument("--output", required=True)
+    spillover_parser.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Demo Fixture seeds (default: the declared robustness seeds).",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "dry-run":
@@ -85,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         return _demo(Path(args.output), seed=args.seed)
     if args.command == "demo-robustness":
         return _demo_robustness(Path(args.output))
+    if args.command == "optimizer-spillover-diagnostic":
+        return _optimizer_spillover_diagnostic(Path(args.output), seeds=args.seeds)
 
     parser.error(f"Unknown command: {args.command}")
     return 2
@@ -167,6 +185,29 @@ def _demo_robustness(output_directory: Path) -> int:
         return 2
 
     print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+def _optimizer_spillover_diagnostic(
+    output_directory: Path, *, seeds: list[int] | None
+) -> int:
+    # Imported here so the other commands keep working without torch.
+    from graphnamlss.optimizer_spillover_diagnostic import (
+        run_optimizer_trained_spillover_diagnostic,
+    )
+
+    try:
+        if seeds is None:
+            summary = run_optimizer_trained_spillover_diagnostic(output_directory)
+        else:
+            summary = run_optimizer_trained_spillover_diagnostic(
+                output_directory, seeds=seeds
+            )
+    except (OSError, ValueError) as exc:
+        print(f"Spillover diagnostic error: {exc}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(summary["aggregate"], indent=2, sort_keys=True))
     return 0
 
 

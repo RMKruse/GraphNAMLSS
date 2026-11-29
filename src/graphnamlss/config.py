@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import product
+import math
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,25 @@ class GraphConfig:
 
 
 @dataclass(frozen=True)
+class TrainingConfig:
+    """Training path selection and run recipe beyond the optimizer section.
+
+    Only the optimizer-trained path reads it; without a ``training`` section a
+    config keeps its closed-form Tracer-Bullet Fit.
+    """
+
+    path: str
+    early_stopping_patience: int = 20
+    early_stopping_min_delta: float = 0.0
+    batch_time_points: int | None = None
+    gradient_clip_norm: float | None = 5.0
+    local_hidden_dims: tuple[int, ...] = (32, 32)
+    graph_embedding_dim: int = 16
+    graph_encoder_layers: int = 1
+    graph_gate_init: float = 0.0
+
+
+@dataclass(frozen=True)
 class MatrixRunDefinition:
     run_id: str
     graph_representation: str
@@ -141,6 +161,7 @@ class ExperimentConfig:
     scaling: ScalingConfig | None = None
     missingness: MissingnessConfig | None = None
     graph: GraphConfig | None = None
+    training: TrainingConfig | None = None
 
     def to_resolved_dict(self) -> dict[str, Any]:
         resolved = {
@@ -211,6 +232,18 @@ class ExperimentConfig:
                 "edge_weight": self.graph.edge_weight,
                 "directed": self.graph.directed,
             }
+        if self.training is not None:
+            resolved["training"] = {
+                "path": self.training.path,
+                "early_stopping_patience": self.training.early_stopping_patience,
+                "early_stopping_min_delta": self.training.early_stopping_min_delta,
+                "batch_time_points": self.training.batch_time_points,
+                "gradient_clip_norm": self.training.gradient_clip_norm,
+                "local_hidden_dims": list(self.training.local_hidden_dims),
+                "graph_embedding_dim": self.training.graph_embedding_dim,
+                "graph_encoder_layers": self.training.graph_encoder_layers,
+                "graph_gate_init": self.training.graph_gate_init,
+            }
         return resolved
 
 
@@ -251,6 +284,7 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
     scaling = _optional_mapping(raw, "scaling")
     missingness = _optional_mapping(raw, "missingness")
     graph = _optional_mapping(raw, "graph")
+    training = _optional_mapping(raw, "training")
 
     return ExperimentConfig(
         dataset=_load_dataset_config(config_path, dataset),
@@ -263,6 +297,7 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         scaling=_load_scaling_config(scaling),
         missingness=_load_missingness_config(missingness),
         graph=_load_graph_config(graph),
+        training=_load_training_config(training),
     )
 
 
@@ -447,6 +482,66 @@ def _load_graph_config(raw: dict[str, Any] | None) -> GraphConfig | None:
     )
 
 
+def _load_training_config(raw: dict[str, Any] | None) -> TrainingConfig | None:
+    if raw is None:
+        return None
+    defaults = TrainingConfig(path="")
+    patience = _optional_int(
+        raw, "training.early_stopping_patience", defaults.early_stopping_patience
+    )
+    min_delta = _optional_float(
+        raw, "training.early_stopping_min_delta", defaults.early_stopping_min_delta
+    )
+    batch_time_points = _optional_int(raw, "training.batch_time_points", None)
+    clip = _optional_float(
+        raw, "training.gradient_clip_norm", defaults.gradient_clip_norm
+    )
+    hidden_dims = (
+        _required_int_tuple(raw, "training.local_hidden_dims")
+        if "local_hidden_dims" in raw
+        else defaults.local_hidden_dims
+    )
+    embedding_dim = _optional_int(
+        raw, "training.graph_embedding_dim", defaults.graph_embedding_dim
+    )
+    encoder_layers = _optional_int(
+        raw, "training.graph_encoder_layers", defaults.graph_encoder_layers
+    )
+    gate_init = _optional_float(
+        raw, "training.graph_gate_init", defaults.graph_gate_init
+    )
+    if not all(
+        value is None or math.isfinite(value) for value in (min_delta, clip, gate_init)
+    ):
+        raise ConfigError("training settings must be finite numbers.")
+    if patience < 1:
+        raise ConfigError("training.early_stopping_patience must be at least 1.")
+    if min_delta < 0.0:
+        raise ConfigError("training.early_stopping_min_delta must not be negative.")
+    if batch_time_points is not None and batch_time_points < 1:
+        raise ConfigError("training.batch_time_points must be at least 1.")
+    if clip is not None and clip <= 0.0:
+        raise ConfigError("training.gradient_clip_norm must be positive.")
+    if any(dim < 1 for dim in hidden_dims):
+        raise ConfigError("training.local_hidden_dims must be positive.")
+    if embedding_dim < 1 or encoder_layers < 1:
+        raise ConfigError(
+            "training.graph_embedding_dim and training.graph_encoder_layers "
+            "must be positive."
+        )
+    return TrainingConfig(
+        path=_required_str(raw, "training.path"),
+        early_stopping_patience=patience,
+        early_stopping_min_delta=min_delta,
+        batch_time_points=batch_time_points,
+        gradient_clip_norm=clip,
+        local_hidden_dims=hidden_dims,
+        graph_embedding_dim=embedding_dim,
+        graph_encoder_layers=encoder_layers,
+        graph_gate_init=gate_init,
+    )
+
+
 def validate_experiment_config(config: ExperimentConfig) -> None:
     split_total = config.split.train + config.split.validation + config.split.test
     if abs(split_total - 1.0) > 1e-6:
@@ -538,6 +633,18 @@ def _required_bool(raw: dict[str, Any], dotted_key: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"Missing required boolean: {dotted_key}.")
     return value
+
+
+def _optional_int(raw: dict[str, Any], dotted_key: str, default: Any) -> Any:
+    if _lookup(raw, dotted_key) is None:
+        return default
+    return _required_int(raw, dotted_key)
+
+
+def _optional_float(raw: dict[str, Any], dotted_key: str, default: Any) -> Any:
+    if _lookup(raw, dotted_key) is None:
+        return default
+    return _required_float(raw, dotted_key)
 
 
 def _required_str_tuple(raw: dict[str, Any], dotted_key: str) -> tuple[str, ...]:

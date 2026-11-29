@@ -66,6 +66,45 @@ def measure_spillover_contrasts(
     }
 
 
+def aggregate_spillover_contrasts(
+    per_seed: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Seeds on which each spillover check held, and the range of the mu share."""
+
+    checks = {}
+    for name in SPILLOVER_CHECKS:
+        evaluated = [record for record in per_seed if "checks" in record]
+        checks[name] = {
+            "held_on": [
+                record["seed"] for record in evaluated if record["checks"][name]["held"]
+            ],
+            "not_held_on": [
+                record["seed"]
+                for record in evaluated
+                if not record["checks"][name]["held"]
+            ],
+            "not_evaluated_on": [
+                record["seed"] for record in per_seed if "checks" not in record
+            ],
+        }
+    shares = [
+        record["gated_mu_share_of_slowdown"]
+        for record in per_seed
+        if "gated_mu_share_of_slowdown" in record
+    ]
+    return {
+        "checks": checks,
+        "gated_mu_share_of_slowdown": {
+            "min": min(shares, default=None),
+            "max": max(shares, default=None),
+        },
+        "signal_holds_on_every_seed": all(
+            not check["not_held_on"] and not check["not_evaluated_on"]
+            for check in checks.values()
+        ),
+    }
+
+
 def _spillover_and_routine(
     artifact: dict[str, Any],
     scenario: LocalizedCongestionSpilloverScenario,

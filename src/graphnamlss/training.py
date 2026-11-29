@@ -43,6 +43,13 @@ __all__ = [
 def train_namlss_on_traffic(
     config: ExperimentConfig, *, seed: int = 20250214
 ) -> dict[str, Any]:
+    if config.training is not None:
+        # Imported here so the closed-form paths keep working without torch.
+        from graphnamlss.optimizer_training import (
+            train_optimizer_trained_graph_namlss_on_traffic,
+        )
+
+        return train_optimizer_trained_graph_namlss_on_traffic(config, seed=seed)
     if _is_point_gnn_reference_config(config):
         return train_point_gnn_reference_on_traffic(config, seed=seed)
     if _is_distributional_gnn_baseline_config(config):

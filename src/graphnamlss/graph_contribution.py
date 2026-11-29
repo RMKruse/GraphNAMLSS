@@ -14,13 +14,16 @@ except ImportError:  # pragma: no cover - exercised in environments without torc
     torch = None
 
 
-CenteringMode = Literal["none", "batch"]
+CenteringMode = Literal["none", "batch", "reference"]
+NormalizationMode = Literal["none", "unit_std"]
+_NORMALIZATION_EPS = 1e-6
 _Module = torch.nn.Module if torch is not None else object
 
 __all__ = [
     "CenteredGraphContribution",
     "CenteringMode",
     "GraphContributionResult",
+    "NormalizationMode",
 ]
 
 
@@ -51,7 +54,15 @@ class GraphContributionResult:
 
 
 class CenteredGraphContribution(_Module):
-    """Add centered, gated graph contributions to distributional predictors."""
+    """Add centered, gated graph contributions to distributional predictors.
+
+    ``centering="reference"`` subtracts per-parameter centers stored by
+    ``fit_reference`` from training embeddings, so a held-out contribution depends
+    only on its own row and the fitted module. ``normalization="unit_std"`` also
+    divides by the per-parameter standard deviation (of the batch, or of the
+    training reference), so a gate's magnitude is the scale of its gated
+    contribution rather than a factor traded off against the head's weights.
+    """
 
     def __init__(
         self,
@@ -60,6 +71,7 @@ class CenteredGraphContribution(_Module):
         embedding_dim: int,
         gate_init: Mapping[str, Real] | None = None,
         centering: CenteringMode = "batch",
+        normalization: NormalizationMode = "none",
     ) -> None:
         torch_module = _require_torch()
         super().__init__()
@@ -68,6 +80,15 @@ class CenteredGraphContribution(_Module):
             raise ValueError("embedding_dim must be positive.")
         self.embedding_dim = embedding_dim
         self.centering = _validate_centering(centering)
+        self.normalization = _validate_normalization(normalization)
+        parameter_count = len(self.parameter_names)
+        self.register_buffer(
+            "reference_center", torch_module.zeros(parameter_count)
+        )
+        self.register_buffer("reference_scale", torch_module.ones(parameter_count))
+        self.register_buffer(
+            "reference_fitted", torch_module.tensor(False, dtype=torch_module.bool)
+        )
         gate_values = gate_init or {}
         self.heads = torch_module.nn.ModuleDict(
             {
@@ -101,9 +122,7 @@ class CenteredGraphContribution(_Module):
             self.centering if centering is None else _validate_centering(centering)
         )
         raw_contributions = self._raw_contributions(embeddings)
-        centered_contributions = _center_contributions(
-            raw_contributions, centering=centering_mode
-        )
+        centered_contributions = self._center(raw_contributions, centering_mode)
         gate_tensor = self._gate_tensor(centered_contributions)
         gated_contributions = centered_contributions * gate_tensor
         if local_eta is None:
@@ -121,11 +140,44 @@ class CenteredGraphContribution(_Module):
             gate_values=self.gate_values(),
         )
 
+    def fit_reference(self, embeddings: Any) -> CenteredGraphContribution:
+        """Store per-parameter training centers (and scales) for reference mode."""
+        torch_module = _require_torch()
+        _validate_embedding_shape(embeddings, self.embedding_dim)
+        with torch_module.no_grad():
+            raw_contributions = self._raw_contributions(embeddings)
+            center, scale = _contribution_statistics(raw_contributions)
+            self.reference_center.copy_(center)
+            if self.normalization == "unit_std":
+                self.reference_scale.copy_(scale)
+            else:
+                self.reference_scale.fill_(1.0)
+            self.reference_fitted.fill_(True)
+        return self
+
     def gate_values(self) -> dict[str, float]:
         return {
             parameter_name: float(self.gates[parameter_name].detach().cpu().item())
             for parameter_name in self.parameter_names
         }
+
+    def _center(self, contributions: Any, centering: CenteringMode) -> Any:
+        if centering == "none":
+            if self.normalization != "none":
+                raise ValueError("unit_std normalization requires centering.")
+            return contributions
+        if centering == "batch":
+            center, scale = _contribution_statistics(contributions)
+            if self.normalization == "none":
+                return contributions - center
+            return (contributions - center) / scale
+        if not bool(self.reference_fitted):
+            raise ValueError(
+                "Reference centering requires fit_reference(...) on training embeddings."
+            )
+        center = self.reference_center.to(dtype=contributions.dtype)
+        scale = self.reference_scale.to(dtype=contributions.dtype)
+        return (contributions - center) / scale
 
     def _raw_contributions(self, embeddings: Any) -> Any:
         torch_module = _require_torch()
@@ -159,9 +211,15 @@ def _names_tuple(names: Sequence[str], field_name: str) -> tuple[str, ...]:
 
 
 def _validate_centering(centering: str) -> CenteringMode:
-    if centering not in {"none", "batch"}:
-        raise ValueError("centering must be one of: none, batch.")
+    if centering not in {"none", "batch", "reference"}:
+        raise ValueError("centering must be one of: none, batch, reference.")
     return centering  # type: ignore[return-value]
+
+
+def _validate_normalization(normalization: str) -> NormalizationMode:
+    if normalization not in {"none", "unit_std"}:
+        raise ValueError("normalization must be one of: none, unit_std.")
+    return normalization  # type: ignore[return-value]
 
 
 def _finite_float(value: Real, field_name: str) -> float:
@@ -191,11 +249,12 @@ def _validate_eta_shape(local_eta: Any, contributions: Any) -> None:
         )
 
 
-def _center_contributions(contributions: Any, *, centering: CenteringMode) -> Any:
-    if centering == "none":
-        return contributions
+def _contribution_statistics(contributions: Any) -> tuple[Any, Any]:
+    """Per-parameter mean and population standard deviation over all rows."""
     center_dims = tuple(range(contributions.ndim - 1))
-    return contributions - contributions.mean(dim=center_dims, keepdim=True)
+    center = contributions.mean(dim=center_dims)
+    variance = contributions.var(dim=center_dims, unbiased=False)
+    return center, (variance + _NORMALIZATION_EPS).sqrt()
 
 
 def _require_torch() -> Any:

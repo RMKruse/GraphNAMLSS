@@ -129,3 +129,92 @@ def _sensor_time_neighbor_features(torch, fixture, *, time_indices, feature_name
         ],
         dtype=torch.float32,
     )
+
+
+def _fixed_head_contribution(torch, **kwargs):
+    contribution = CenteredGraphContribution(
+        parameter_names=("mu", "sigma"), embedding_dim=2, **kwargs
+    )
+    with torch.no_grad():
+        contribution.heads["mu"].weight.copy_(torch.tensor([[1.0, 0.0]]))
+        contribution.heads["mu"].bias.zero_()
+        contribution.heads["sigma"].weight.copy_(torch.tensor([[0.0, 1.0]]))
+        contribution.heads["sigma"].bias.zero_()
+    return contribution
+
+
+def _training_embeddings(torch):
+    # Raw mu contributions 1, 3, 7, 13, 19, 29: mean 12, population std sqrt(566/6).
+    return torch.tensor(
+        [
+            [[1.0, 2.0], [3.0, 5.0], [7.0, 11.0]],
+            [[13.0, 17.0], [19.0, 23.0], [29.0, 31.0]],
+        ],
+        dtype=torch.float32,
+    )
+
+
+def test_reference_centering_uses_training_statistics_not_batch_mates():
+    torch = pytest.importorskip("torch")
+    contribution = _fixed_head_contribution(torch, centering="reference")
+    contribution.fit_reference(_training_embeddings(torch))
+    held_out = torch.tensor([[[100.0, 0.0], [12.0, 0.0], [-4.0, 0.0]]])
+
+    whole_batch = contribution(held_out)
+    first_row_alone = contribution(held_out[:, :1])
+
+    assert whole_batch.centered_contributions[0, :, 0].tolist() == pytest.approx(
+        [88.0, 0.0, -16.0]
+    )
+    torch.testing.assert_close(
+        first_row_alone.centered_contributions[0, 0],
+        whole_batch.centered_contributions[0, 0],
+    )
+
+
+def test_reference_centering_requires_fitted_training_statistics():
+    torch = pytest.importorskip("torch")
+    contribution = _fixed_head_contribution(torch, centering="reference")
+
+    with pytest.raises(ValueError, match="fit_reference"):
+        contribution(torch.zeros((1, 3, 2)))
+
+
+def test_unit_std_normalization_makes_the_gate_the_training_contribution_scale():
+    torch = pytest.importorskip("torch")
+    training = _training_embeddings(torch)
+    contribution = _fixed_head_contribution(
+        torch,
+        centering="reference",
+        normalization="unit_std",
+        gate_init={"mu": 2.0, "sigma": 0.5},
+    )
+    contribution.fit_reference(training)
+
+    on_training = contribution(training)
+    held_out = contribution(torch.tensor([[[100.0, 0.0]]]))
+
+    gated_mu = on_training.gated_contributions[..., 0]
+    assert gated_mu.mean().item() == pytest.approx(0.0, abs=1e-5)
+    assert gated_mu.std(unbiased=False).item() == pytest.approx(2.0, rel=1e-4)
+    # (100 - 12) / sqrt(566 / 6) = 9.06048...
+    assert held_out.centered_contributions[0, 0, 0].item() == pytest.approx(
+        9.06048, rel=1e-4
+    )
+    assert held_out.gated_contributions[0, 0, 0].item() == pytest.approx(
+        18.12096, rel=1e-4
+    )
+
+
+def test_unit_std_normalization_in_batch_mode_standardizes_each_parameter():
+    torch = pytest.importorskip("torch")
+    contribution = _fixed_head_contribution(
+        torch, centering="batch", normalization="unit_std"
+    )
+
+    result = contribution(_training_embeddings(torch))
+
+    for parameter_index in range(2):
+        values = result.centered_contributions[..., parameter_index]
+        assert values.mean().item() == pytest.approx(0.0, abs=1e-5)
+        assert values.std(unbiased=False).item() == pytest.approx(1.0, rel=1e-4)

@@ -29,8 +29,8 @@ A graph-derived term added to a distributional predictor alongside the local NAM
 _Avoid_: graph residual unless residualization is explicitly enforced
 
 **Graph Contribution Gate**:
-A learned per-parameter scalar that controls how strongly an additive graph contribution enters a distributional predictor.
-_Avoid_: graph weight when referring to the scalar gate rather than graph edge weights
+A learned per-parameter scalar that controls how strongly an additive graph contribution enters a distributional predictor. In optimizer-trained GraphNAMLSS the contribution it scales is standardized on training-split statistics, so the gate's magnitude is the training-split standard deviation of the gated contribution.
+_Avoid_: graph weight when referring to the scalar gate rather than graph edge weights; reading the magnitude of a gate whose head can rescale it
 
 **Graph Gate Diagnostic**:
 The interpretation of Graph Contribution Gate values as visible diagnostics of parameter-specific graph reliance in a fitted model or demo, not as causal attributions or standalone proof of empirical merit.
@@ -598,6 +598,7 @@ _Avoid_: risk score, disease rate unless the modeling target is explicitly a rat
 - "shared vs separate GNNs" could mean many architectural differences — resolved: the controlled factor is **Graph Representation Sharing**.
 - "inject graph structure" was used for both adding a separate graph term and conditioning shape functions on graph context — resolved: the controlled factor is **Graph Injection Strategy**.
 - "graph contribution weight" could mean edge weights, graph head weights, or a scalar predictor gate — resolved: use **Graph Contribution Gate** for the scalar.
+- "gate magnitude" could be read as graph reliance even when a learned gate and its head can rescale each other — resolved: optimizer-trained GraphNAMLSS standardizes the graph contribution on training statistics, so a **Graph Contribution Gate**'s magnitude is the training-split standard deviation of its gated contribution.
 - "graph contribution" could include arbitrary intercept offsets — resolved: use **Centered Graph Contribution** components.
 - "centered" could mean centered on whichever split or batch is being predicted — resolved: a **Centered Graph Contribution** is centered on training-split statistics, so held-out predictions never depend on the other rows they are scored with.
 - "GNN graph term" could mean neighbor-focused information or unrestricted local-feature reuse — resolved: treat **Graph Stream Self-Feature Access** as an explicit factor.

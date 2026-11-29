@@ -7,7 +7,7 @@ from typing import Any
 
 from graphnamlss.demo import run_concept_demo_bundle
 from graphnamlss.spillover_contrasts import (
-    SPILLOVER_CHECKS,
+    aggregate_spillover_contrasts,
     measure_spillover_contrasts,
 )
 from graphnamlss.testing import load_localized_congestion_spillover_demo_fixture
@@ -65,7 +65,7 @@ def run_concept_demo_robustness_probe(
         ),
         "seeds": list(seeds),
         "per_seed": per_seed,
-        "aggregate": _aggregate(per_seed),
+        "aggregate": aggregate_spillover_contrasts(per_seed),
     }
     output_directory.mkdir(parents=True, exist_ok=True)
     (output_directory / SUMMARY_FILENAME).write_text(
@@ -92,38 +92,3 @@ def _run_seed(output_directory: Path, seed: int) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         return {**record, "status": "failed", "error": f"{type(exc).__name__}: {exc}"}
     return {**record, "status": "completed", **contrasts}
-
-
-def _aggregate(per_seed: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    checks = {}
-    for name in SPILLOVER_CHECKS:
-        evaluated = [record for record in per_seed if "checks" in record]
-        checks[name] = {
-            "held_on": [
-                record["seed"] for record in evaluated if record["checks"][name]["held"]
-            ],
-            "not_held_on": [
-                record["seed"]
-                for record in evaluated
-                if not record["checks"][name]["held"]
-            ],
-            "not_evaluated_on": [
-                record["seed"] for record in per_seed if "checks" not in record
-            ],
-        }
-    shares = [
-        record["gated_mu_share_of_slowdown"]
-        for record in per_seed
-        if "gated_mu_share_of_slowdown" in record
-    ]
-    return {
-        "checks": checks,
-        "gated_mu_share_of_slowdown": {
-            "min": min(shares, default=None),
-            "max": max(shares, default=None),
-        },
-        "signal_holds_on_every_seed": all(
-            not check["not_held_on"] and not check["not_evaluated_on"]
-            for check in checks.values()
-        ),
-    }
