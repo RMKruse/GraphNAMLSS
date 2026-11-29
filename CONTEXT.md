@@ -140,6 +140,10 @@ _Avoid_: treating the Concept Demonstrator as empirical proof that the approach 
 The first audience for the Concept Demonstrator: a colleague who understands enough statistics or machine learning to judge whether the modeling idea is coherent, but who does not yet require publication-grade benchmark evidence.
 _Avoid_: optimizing the Concept Demonstrator for skeptical reviewer standards before the idea is clearly communicable
 
+**Concept Demonstrator Freeze**:
+The state the Concept Demonstrator enters after one colleague review round and its bounded action set: for the Merit Probe phase, the Demo Fixture and its declared seeds, the Tracer-Bullet Fit and the evidence wording of the Concept Demo Bundle report stay fixed, changing only through fixes logged in the review record. Any other change needs a new colleague review round.
+_Avoid_: reshaping the demo story or Demo Fixture while Merit Probe work reads it; reading the freeze as a claim that the demonstrator is finished research
+
 **Concept Demonstrator Takeaway**:
 The intended conclusion for a Methodologically Sympathetic Colleague: GraphNAMLSS is a coherent modeling idea that preserves local additive distributional interpretability while adding graph-derived, parameter-specific contributions, and the repo demonstrates the decomposition and experiment contract before claiming empirical merit.
 _Avoid_: presenting the Concept Demonstrator as proof that GraphNAMLSS outperforms baselines
@@ -411,6 +415,7 @@ _Avoid_: risk score, disease rate unless the modeling target is explicitly a rat
 - The **METR-LA Merit Probe Primary Comparison** pits **Tracer-Bullet GraphNAMLSS** against its **Graph-Ablated GraphNAMLSS** under a **Same-Recipe Comparison** and a **Seed-Paired Comparison**, so a gate signal can only come from the graph stream
 - The **Deterministic NAMLSS** belongs to the **Concept Demonstrator**; the Merit Probe uses it only as a training sanity floor
 - The **Concept Demo Robustness Probe** stays inside the **Concept Demo Evidence Boundary**: its Demo Fixture seeds are never a **Gate Seed Set**, and it cannot support the **Further-Investment Gate**
+- The **Concept Demonstrator Freeze** precedes the Merit Probe phase: Merit Probe work that reads the **Demo Fixture**, such as a synthetic spillover diagnostic, reads it as frozen, and its results stay inside the **Concept Demo Evidence Boundary**
 - A **Graph Gate Diagnostic** of the `sigma` path can include **Scale Absorption**, so neither graph path alone shows how a fitted model splits a graph effect between location and scale
 - The **Further-Investment Gate** evaluates the **Gate Seed Set** only; the **Qualification Seed** freezes the run recipe under a **Sealed Test Partition** and never counts toward the gate
 - The **Further-Investment Gate** yields one **Further-Investment Gate Outcome**; secondary context informs the human decision but has no gate rule

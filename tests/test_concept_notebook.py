@@ -32,6 +32,20 @@ def test_concept_notebook_is_reader_facing_and_package_backed():
     assert "METR-LA Merit Probe" in markdown
 
 
+def test_concept_notebook_discloses_the_weak_mu_path_and_scale_absorption():
+    notebook = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    markdown = " ".join(
+        " ".join(_source(cell).split())
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "markdown"
+    )
+
+    assert "seedabhängig" in markdown
+    assert "Scale Absorption" in markdown
+    assert "graphnamlss demo-robustness" in markdown
+    assert "sichtbaren Location- und Scale-Pfad" not in markdown
+
+
 def test_concept_notebook_is_executed_without_errors():
     notebook = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     code_cells = [

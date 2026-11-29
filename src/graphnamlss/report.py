@@ -77,6 +77,9 @@ def generate_tracer_bullet_evaluation_report(
         "pit_summary": pit_summary,
         "local_shape_plots": local_shape_plots,
         "graph_contribution_maps": graph_contribution_maps,
+        "graph_contribution_map_splits": _graph_contribution_map_splits(
+            graph_artifacts["contributions"]
+        ),
         "graph_contribution_gates": graph_contribution_gates,
         "graph_gate_fit": {
             "estimation": graph_run_summary.get("gate_estimation", "not_recorded"),
@@ -228,14 +231,22 @@ def _local_shape_plots(runs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     return plots
 
 
-def _graph_contribution_maps(contributions: Mapping[str, Any]) -> dict[str, Any]:
-    rows = []
+def _graph_contribution_map_splits(contributions: Mapping[str, Any]) -> list[str]:
+    """Name the splits the Graph Contribution Maps average: test, else all saved."""
+
     split_rows = contributions.get("splits", {})
     if "test" in split_rows:
-        rows = split_rows["test"]
-    else:
-        for split_name in SPLIT_ORDER:
-            rows.extend(split_rows.get(split_name, []))
+        return ["test"]
+    return [split_name for split_name in SPLIT_ORDER if split_rows.get(split_name)]
+
+
+def _graph_contribution_maps(contributions: Mapping[str, Any]) -> dict[str, Any]:
+    split_rows = contributions.get("splits", {})
+    rows = [
+        row
+        for split_name in _graph_contribution_map_splits(contributions)
+        for row in split_rows.get(split_name, [])
+    ]
 
     maps: dict[str, dict[str, float]] = {}
     for parameter_name in contributions.get("parameter_names", ("mu", "sigma")):
@@ -443,6 +454,7 @@ def _render_markdown(
             "is added, keeping routine local behavior separately inspectable for `mu` "
             "and `sigma`.",
             "",
+            *_intercept_only_local_sigma_lines(summary.get("local_shape_plots")),
             "![Local shape mu](assets/local_shape_mu.svg)",
             "",
             "![Local shape sigma](assets/local_shape_sigma.svg)",
@@ -455,6 +467,9 @@ def _render_markdown(
             "",
             "### Graph Contribution Maps",
             "",
+            *_graph_contribution_map_population_lines(
+                summary.get("graph_contribution_map_splits")
+            ),
             "![Graph contribution mu](assets/graph_contribution_mu.svg)",
             "",
             "![Graph contribution sigma](assets/graph_contribution_sigma.svg)",
@@ -568,6 +583,42 @@ def _render_markdown(
         ]
     )
     return "\n".join(lines)
+
+
+def _intercept_only_local_sigma_lines(
+    local_shape_plots: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+) -> list[str]:
+    sigma_rows = (local_shape_plots or {}).get("sigma", [])
+    if not sigma_rows or any(
+        row.get("feature") != "constant_scale" for row in sigma_rows
+    ):
+        return []
+    return [
+        "Both models use an intercept-only local `sigma` predictor, so the `sigma` "
+        "plot is flat by design: Deterministic NAMLSS predicts one constant scale, "
+        "and Tracer-Bullet GraphNAMLSS varies its predicted scale only through the "
+        "`sigma` graph path.",
+        "",
+    ]
+
+
+def _graph_contribution_map_population_lines(splits: Sequence[str] | None) -> list[str]:
+    if not splits:
+        return []
+    if list(splits) == ["test"]:
+        population = "over the test split only"
+    else:
+        names = list(splits)
+        joined = (
+            names[0]
+            if len(names) == 1
+            else ", ".join(names[:-1]) + " and " + names[-1]
+        )
+        population = f"pooled over the {joined} split{'s' if len(names) > 1 else ''}"
+    return [
+        f"Each map averages a sensor's saved, gated graph contributions {population}.",
+        "",
+    ]
 
 
 def _spillover_contrast_lines(contrasts: Mapping[str, Any] | None) -> list[str]:

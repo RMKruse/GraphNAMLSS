@@ -87,8 +87,23 @@ def test_review_guide_asks_why_the_sigma_spillover_contrast_is_not_pure_heterosk
 
     assert "Why is the `sigma` spillover contrast not pure heteroskedasticity?" in guide
     assert "can explain all five points" in guide
-    assert "Scale Absorption teach-back: pending" in guide
     assert_concept_demo_scope(guide)
+
+
+def test_review_record_holds_the_teach_backs_action_set_and_freeze():
+    record = Path("docs/concept-demonstrator-review.md").read_text()
+
+    teach_backs = _section(record, "## Colleague review record")
+    assert "Scale Absorption teach-back" in teach_backs
+    assert "Passes all five points" in teach_backs
+    for heading in (
+        "## Colleague review record",
+        "## Bounded action set",
+        "## Freeze outcome",
+    ):
+        assert "pending" not in _section(record, heading).lower()
+    assert "frozen for the Merit Probe phase" in _section(record, "## Freeze outcome")
+    assert "Concept Demonstrator Freeze" in _section(record, "## Freeze outcome")
 
 
 def _section(markdown, heading):
