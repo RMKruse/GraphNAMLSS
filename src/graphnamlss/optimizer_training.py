@@ -15,6 +15,8 @@ import copy
 import hashlib
 import json
 import math
+import platform
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +54,7 @@ OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING = "optimizer_trained_graph_namlss_traini
 PARAMETER_NAMES = ("mu", "sigma")
 SELECTION_CRITERION = "validation_nll"
 CHECKPOINT_FILENAME = "selected_checkpoint.pt"
-CHECKPOINT_FORMAT = "graphnamlss.optimizer_trained_graph_namlss.v1"
+CHECKPOINT_FORMAT = "graphnamlss.optimizer_trained_graph_namlss.v2"
 GRAPH_HEAD_NORMALIZATION = "unit_training_std"
 
 __all__ = [
@@ -629,14 +631,53 @@ def _write_run(
         split_name: _metrics_for_split(predictions[split_name], split.observations)
         for split_name, split in scaled_splits.items()
     }
-    checkpoint = _save_checkpoint(
-        output_directory, model, seeds=seeds, selection=selection["summary"]
-    )
-
     resolved = config.to_resolved_dict()
     resolved["train"] = True
     resolved["training_seed"] = seeds["seed"]
     recipe = config.training
+    training = {
+        "path": OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING,
+        "objective": "gaussian_location_scale_nll",
+        "objective_partition": "train",
+        "optimizer": {
+            "name": "adam",
+            "learning_rate": config.optimizer.learning_rate,
+        },
+        "stopping_rule": {
+            "criterion": SELECTION_CRITERION,
+            "early_stopping_patience": recipe.early_stopping_patience,
+            "early_stopping_min_delta": recipe.early_stopping_min_delta,
+            "max_epochs": config.optimizer.max_epochs,
+            "selectable_epochs": "every epoch after the first update",
+        },
+        "batching": {
+            "batch_time_points": recipe.batch_time_points,
+            "order": (
+                "full_batch"
+                if recipe.batch_time_points is None
+                else "shuffled_time_points_from_data_order_seed"
+            ),
+        },
+        "gradient_clip_norm": recipe.gradient_clip_norm,
+        "centering": "batch_while_training_training_reference_otherwise",
+        "test_partition": "read_after_selection",
+        "seeds": dict(seeds),
+        "parameter_count": _parameter_count(model),
+    }
+    checkpoint = _save_checkpoint(
+        output_directory,
+        model,
+        provenance={
+            "resolved_config": resolved,
+            "seed": seeds["seed"],
+            "training": training,
+            "selection": dict(selection["summary"]),
+            "training_history": selection["history"],
+            "environment": _environment_provenance(),
+        },
+        fixture=fixture,
+        scaling_policy=scaling_policy,
+    )
     output: dict[str, Any] = {
         "run_name": config.output.run_name,
         "model": {
@@ -645,35 +686,7 @@ def _write_run(
             "distribution": config.model.distribution,
             "graph_stream": "present" if model.has_graph_stream else "ablated",
         },
-        "training": {
-            "path": OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING,
-            "objective": "gaussian_location_scale_nll",
-            "objective_partition": "train",
-            "optimizer": {
-                "name": "adam",
-                "learning_rate": config.optimizer.learning_rate,
-            },
-            "stopping_rule": {
-                "criterion": SELECTION_CRITERION,
-                "early_stopping_patience": recipe.early_stopping_patience,
-                "early_stopping_min_delta": recipe.early_stopping_min_delta,
-                "max_epochs": config.optimizer.max_epochs,
-                "selectable_epochs": "every epoch after the first update",
-            },
-            "batching": {
-                "batch_time_points": recipe.batch_time_points,
-                "order": (
-                    "full_batch"
-                    if recipe.batch_time_points is None
-                    else "shuffled_time_points_from_data_order_seed"
-                ),
-            },
-            "gradient_clip_norm": recipe.gradient_clip_norm,
-            "centering": "batch_while_training_training_reference_otherwise",
-            "test_partition": "read_after_selection",
-            "seeds": dict(seeds),
-            "parameter_count": _parameter_count(model),
-        },
+        "training": training,
         "selection": dict(selection["summary"]),
         "checkpoint": checkpoint,
         "loss": {split_name: report.nll for split_name, report in metrics.items()},
@@ -698,6 +711,10 @@ def _write_run(
         },
         "training_history": selection["history"],
         "prediction_artifact": "predictions.json",
+        "interpretability": {
+            "source": "restored_selected_checkpoint",
+            "restore_summary": "checkpoint_restore.json",
+        },
     }
     if model.has_graph_stream:
         output["graph"] = {
@@ -723,27 +740,12 @@ def _write_run(
         output_directory / "predictions.json",
         _prediction_artifact(predictions, scaled_splits, scaling_policy),
     )
-    if model.has_graph_stream:
-        gates = model.graph_contribution.gate_values()
-        _write_json(
-            output_directory / "graph_gates.json",
-            [{"parameter": name, "gate": abs(gates[name])} for name in PARAMETER_NAMES],
-        )
-        _write_json(
-            output_directory / "graph_contributions.json",
-            {
-                "parameter_names": list(PARAMETER_NAMES),
-                "splits": {
-                    split_name: _graph_contribution_rows(
-                        split_name,
-                        decompositions[split_name],
-                        positions[split_name],
-                        gates,
-                    )
-                    for split_name in split_inputs
-                },
-            },
-        )
+    # Interpretability artifacts come from the checkpoint reloaded from disk,
+    # never from the in-memory model, and the reload must reproduce the saved
+    # predictions. Imported here: selected_checkpoint builds on this module.
+    from graphnamlss.selected_checkpoint import restore_selected_checkpoint
+
+    restore_selected_checkpoint(output_directory, fixture=fixture)
     return output
 
 
@@ -810,18 +812,47 @@ def _save_checkpoint(
     output_directory: Path,
     model: OptimizerTrainedGraphNAMLSS,
     *,
-    seeds: Mapping[str, int],
-    selection: Mapping[str, Any],
+    provenance: Mapping[str, Any],
+    fixture: Any,
+    scaling_policy: Any,
 ) -> dict[str, Any]:
+    """Save the selected state with its provenance and what rebuilding it needs.
+
+    Loading the checkpoint therefore reads no data and no other run artifact.
+    """
+
     path = output_directory / CHECKPOINT_FILENAME
+    selection = provenance["selection"]
     torch.save(
         {
             "format": CHECKPOINT_FORMAT,
             "training_path": OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING,
             "graph_stream": "present" if model.has_graph_stream else "ablated",
-            "seeds": dict(seeds),
+            "seeds": dict(provenance["training"]["seeds"]),
             "selected_epoch": selection["selected_epoch"],
             "selection_criterion": selection["criterion"],
+            "provenance": dict(provenance),
+            "scaling_policy": {
+                "target": {
+                    "mean": scaling_policy.target.mean,
+                    "scale": scaling_policy.target.scale,
+                },
+                "features": {
+                    name: {"mean": statistic.mean, "scale": statistic.scale}
+                    for name, statistic in scaling_policy.features.items()
+                },
+            },
+            "graph": {
+                "node_ids": list(fixture.sensors),
+                "edges": [
+                    {
+                        "source": edge.source,
+                        "target": edge.target,
+                        "weight": float(edge.weight),
+                    }
+                    for edge in fixture.adjacency
+                ],
+            },
             "state_dict": model.state_dict(),
         },
         path,
@@ -832,6 +863,54 @@ def _save_checkpoint(
         "epoch": selection["selected_epoch"],
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
+
+
+def _environment_provenance() -> dict[str, Any]:
+    """Interpreter, platform and library versions, plus the source commit if known."""
+
+    import graphnamlss
+
+    return {
+        "python": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "torch": str(torch.__version__),
+        "graphnamlss": graphnamlss.__version__,
+        "git": _source_revision(),
+    }
+
+
+def _source_revision() -> dict[str, Any]:
+    """The git commit of this package's source tree; null outside a checkout."""
+
+    package_directory = Path(__file__).resolve().parent
+
+    def git(*args: str) -> str | None:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(package_directory), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return result.stdout
+
+    toplevel = git("rev-parse", "--show-toplevel")
+    commit = git("rev-parse", "HEAD")
+    status = git("status", "--porcelain")
+    if (
+        toplevel is None
+        or commit is None
+        or status is None
+        # An installed copy can sit inside an unrelated checkout, such as a venv.
+        or Path(toplevel.strip()).resolve() / "src" / "graphnamlss" != package_directory
+    ):
+        return {"commit": None, "dirty": None}
+    return {"commit": commit.strip(), "dirty": bool(status.strip())}
 
 
 def _parameter_count(model: OptimizerTrainedGraphNAMLSS) -> dict[str, int]:

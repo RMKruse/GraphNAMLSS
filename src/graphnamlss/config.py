@@ -274,6 +274,28 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
     if not isinstance(raw, dict):
         raise ConfigError("Experiment config must be a YAML mapping at the top level.")
 
+    return _experiment_config_from_mapping(raw, config_path)
+
+
+def experiment_config_from_resolved(resolved: dict[str, Any]) -> ExperimentConfig:
+    """Rebuild a config from its ``to_resolved_dict()`` form.
+
+    Resolved paths are absolute, so no config file location is needed.
+    """
+
+    if not isinstance(resolved, dict):
+        raise ConfigError("A resolved experiment config must be a mapping.")
+    raw = dict(resolved)
+    dataset = raw.get("dataset")
+    if isinstance(dataset, dict) and dataset.get("artifacts") == {}:
+        # The resolved form writes an empty mapping where a config omits it.
+        raw["dataset"] = {key: value for key, value in dataset.items() if key != "artifacts"}
+    return _experiment_config_from_mapping(raw, Path("resolved_config.json"))
+
+
+def _experiment_config_from_mapping(
+    raw: dict[str, Any], config_path: Path
+) -> ExperimentConfig:
     dataset = _required_mapping(raw, "dataset")
     split = _required_mapping(raw, "split")
     features = _required_mapping(raw, "features")

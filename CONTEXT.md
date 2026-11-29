@@ -220,6 +220,14 @@ _Avoid_: adding, dropping or swapping seeds after results are visible
 The seed reserved for the qualifying run that freezes the Merit Probe run recipe. It is never part of the Gate Seed Set, because the recipe was shaped by inspecting it.
 _Avoid_: counting the qualifying run as gate evidence
 
+**Selected Checkpoint**:
+The saved state of an optimizer-trained model at the epoch its validation NLL selected, together with the provenance that rebuilds and audits it: resolved configuration, seed, run recipe, selection, training history and environment.
+_Avoid_: final checkpoint, last-epoch weights, best seed
+
+**Checkpoint Restore Verification**:
+The check that a Selected Checkpoint, reloaded without any optimization, reproduces its run's saved predictions within a declared numerical tolerance, so the interpretability artifacts regenerated from it describe the model whose predictions were scored.
+_Avoid_: interpretability artifacts taken from in-memory training state; verifying a checkpoint by retraining it
+
 **Completed Gate Seed**:
 A gate seed on which both arms trained, selected a checkpoint by validation NLL, were evaluated, and produced their interpretability artifacts from the reloaded checkpoint. A seed that fails is reported, may be rerun with the identical seed and recipe only after an infrastructure failure, and is never replaced by another seed.
 _Avoid_: rerunning a diverged seed until it trains, or substituting a fresh seed for a failed one
@@ -380,6 +388,10 @@ _Avoid_: claiming structural uncertainty from ordinary graph regularization alon
 A one-dimensional NAMLSS feature contribution centered so intercepts, local effects, and graph-derived effects remain interpretable.
 _Avoid_: raw shape contribution
 
+**Local Shape Contribution**:
+What a Centered Local Shape Function adds to one distributional parameter's predictor, read across the feature's training values.
+_Avoid_: local effect without naming the parameter; feature importance
+
 **Medical Application Track**:
 A secondary empirical track that motivates GraphNAMLSS through medical graph learning problems where distributional uncertainty is substantively important.
 _Avoid_: medical benchmark unless the dataset is fixed
@@ -419,6 +431,7 @@ _Avoid_: risk score, disease rate unless the modeling target is explicitly a rat
 - A **Graph Gate Diagnostic** of the `sigma` path can include **Scale Absorption**, so neither graph path alone shows how a fitted model splits a graph effect between location and scale
 - The **Further-Investment Gate** evaluates the **Gate Seed Set** only; the **Qualification Seed** freezes the run recipe under a **Sealed Test Partition** and never counts toward the gate
 - The **Further-Investment Gate** yields one **Further-Investment Gate Outcome**; secondary context informs the human decision but has no gate rule
+- A **Selected Checkpoint** passes **Checkpoint Restore Verification** before its **Local Shape Contributions**, **Additive Graph Contributions** and **Graph Gate Diagnostics** are read; all three are regenerated from the reloaded checkpoint
 - The **Tracer-Bullet Slice** precedes the full **Primary Experiment Matrix**
 - The **Tracer-Bullet Slice** uses **Tracer-Bullet GraphNAMLSS** as its first GraphNAMLSS variant
 - The **Tracer-Bullet GraphNAMLSS** uses the **Tracer-Bullet Graph Encoder** before attention-based graph encoders
@@ -616,6 +629,7 @@ _Avoid_: risk score, disease rate unless the modeling target is explicitly a rat
 - "fail" and "inconclusive" were both used for any non-pass — resolved: see **Further-Investment Gate Outcome**.
 - "robustness" could mean a multi-seed rerun of the synthetic demo or a real-data check such as reconstructing the traffic graph — resolved: the multi-seed synthetic rerun is the **Concept Demo Robustness Probe**, a teaching sanity check; real-data robustness checks keep their own names.
 - "slowdown through the location parameter" could describe the Demo Fixture's data or the fitted demo — resolved: the **Localized Congestion Spillover Demo Scenario** describes the data; how a fitted model splits it between `mu` and `sigma` is a **Graph Gate Diagnostic**, and a `sigma` contrast may include **Scale Absorption**.
+- "interpretability artifacts from the reloaded checkpoint" could mean artifacts written from the model still in memory after training — resolved: they are regenerated from the **Selected Checkpoint** reloaded from disk, after **Checkpoint Restore Verification**.
 - "qualifying run" could mean one of the gate seeds or a separate recipe-freezing run — resolved: it uses the **Qualification Seed** under a **Sealed Test Partition**.
 - "guardrail" could mean a gate rule against any model — resolved: gate guardrails are coverage, PIT, MAE and RMSE judged against **Graph-Ablated GraphNAMLSS** (**Serious Guardrail Degradation**); the **Point GNN Reference**'s point-accuracy guardrail role is context for the human decision and has no gate rule.
 - "first implementation" could mean the full primary matrix or a minimal end-to-end experiment — resolved: begin with a **Tracer-Bullet Slice**.

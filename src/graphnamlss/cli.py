@@ -83,6 +83,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Demo Fixture seeds (default: the declared robustness seeds).",
     )
 
+    restore_parser = subparsers.add_parser(
+        "restore-checkpoint",
+        help=(
+            "Reload an optimizer-trained run's selected checkpoint without "
+            "training, verify it reproduces the saved predictions, and write its "
+            "predictions and interpretability artifacts."
+        ),
+    )
+    restore_parser.add_argument(
+        "--run", required=True, help="Run directory holding the selected checkpoint."
+    )
+    restore_parser.add_argument(
+        "--output", required=True, help="Directory for the restored artifacts."
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "dry-run":
@@ -103,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         return _demo_robustness(Path(args.output))
     if args.command == "optimizer-spillover-diagnostic":
         return _optimizer_spillover_diagnostic(Path(args.output), seeds=args.seeds)
+    if args.command == "restore-checkpoint":
+        return _restore_checkpoint(Path(args.run), Path(args.output))
 
     parser.error(f"Unknown command: {args.command}")
     return 2
@@ -208,6 +225,26 @@ def _optimizer_spillover_diagnostic(
         return 2
 
     print(json.dumps(summary["aggregate"], indent=2, sort_keys=True))
+    return 0
+
+
+def _restore_checkpoint(run_directory: Path, output_directory: Path) -> int:
+    # Imported here so the other commands keep working without torch.
+    from graphnamlss.selected_checkpoint import (
+        CheckpointVerificationError,
+        restore_selected_checkpoint,
+    )
+
+    try:
+        summary = restore_selected_checkpoint(run_directory, output_directory)
+    except CheckpointVerificationError as exc:
+        print(f"Checkpoint verification failed: {exc}", file=sys.stderr)
+        return 1
+    except (ConfigError, OSError, ValueError) as exc:
+        print(f"Checkpoint restore error: {exc}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 
 
