@@ -459,6 +459,147 @@ def test_test_targets_never_reach_training_or_selection(tmp_path, arm):
     assert shifted["metrics"]["test"]["nll"] != base["metrics"]["test"]["nll"]
 
 
+EVALUATED_PARTITIONS = ["train", "validation"]
+
+
+def train_fixture_run(tmp_path, *, name, fixture, seal_test_partition, arm="graph"):
+    from graphnamlss.optimizer_training import train_optimizer_trained_graph_namlss
+
+    config = load_experiment_config(
+        write_config(tmp_path, name=name, arm=arm, max_epochs=8, patience=4)
+    )
+    summary = train_optimizer_trained_graph_namlss(
+        config, fixture, seed=DEMO_SEED, seal_test_partition=seal_test_partition
+    )
+    return summary, config.output.directory
+
+
+@pytest.mark.parametrize("arm", sorted(ARMS))
+def test_a_sealed_run_writes_no_test_metrics_or_predictions(tmp_path, arm):
+    from graphnamlss.testing import load_localized_congestion_spillover_demo_fixture
+
+    fixture = load_localized_congestion_spillover_demo_fixture(seed=DEMO_SEED)
+    unsealed, unsealed_dir = train_fixture_run(
+        tmp_path, name="unsealed", fixture=fixture, seal_test_partition=False, arm=arm
+    )
+    sealed, sealed_dir = train_fixture_run(
+        tmp_path, name="sealed", fixture=fixture, seal_test_partition=True, arm=arm
+    )
+
+    metrics = read_json(sealed_dir / "metrics.json")
+    predictions = read_json(sealed_dir / "predictions.json")
+    restore = read_json(sealed_dir / "checkpoint_restore.json")
+    assert sorted(metrics) == EVALUATED_PARTITIONS
+    assert sorted(predictions["splits"]) == EVALUATED_PARTITIONS
+    assert sorted(sealed["splits"]) == EVALUATED_PARTITIONS
+    assert sorted(sealed["loss"]) == EVALUATED_PARTITIONS
+    assert sorted(restore["verification"]["splits"]) == EVALUATED_PARTITIONS
+    assert restore["verification"]["status"] == "passed"
+    if arm == "graph":
+        contributions = read_json(sealed_dir / "graph_contributions.json")
+        assert sorted(contributions["splits"]) == EVALUATED_PARTITIONS
+    assert sorted(read_json(unsealed_dir / "metrics.json")) == [
+        "test",
+        "train",
+        "validation",
+    ]
+    # Even the missingness report describes only the partitions a run reads.
+    rows = {name: split["prediction_count"] for name, split in unsealed["splits"].items()}
+    assert unsealed["missingness"]["fixture"]["observation_count"] == sum(rows.values())
+    assert sealed["missingness"]["fixture"]["observation_count"] == (
+        rows["train"] + rows["validation"]
+    )
+
+    # Sealing changes what is scored after selection, never the training.
+    assert sealed["training_history"] == unsealed["training_history"]
+    assert sealed["selection"] == unsealed["selection"]
+    sealed_state = torch.load(sealed_dir / "selected_checkpoint.pt")["state_dict"]
+    unsealed_state = torch.load(unsealed_dir / "selected_checkpoint.pt")["state_dict"]
+    for key in unsealed_state:
+        assert torch.equal(sealed_state[key], unsealed_state[key]), key
+    unsealed_predictions = read_json(unsealed_dir / "predictions.json")
+    for split_name in EVALUATED_PARTITIONS:
+        assert metrics[split_name] == unsealed["metrics"][split_name]
+        assert predictions["splits"][split_name] == (
+            unsealed_predictions["splits"][split_name]
+        )
+
+
+def test_a_sealed_run_records_the_sealed_test_partition_in_its_provenance(tmp_path):
+    from graphnamlss.testing import load_localized_congestion_spillover_demo_fixture
+
+    fixture = load_localized_congestion_spillover_demo_fixture(seed=DEMO_SEED)
+    unsealed, _ = train_fixture_run(
+        tmp_path, name="unsealed", fixture=fixture, seal_test_partition=False
+    )
+    sealed, sealed_dir = train_fixture_run(
+        tmp_path, name="sealed", fixture=fixture, seal_test_partition=True
+    )
+    checkpoint = torch.load(sealed_dir / "selected_checkpoint.pt")
+
+    for training in (
+        sealed["training"],
+        read_json(sealed_dir / "train_summary.json")["training"],
+        checkpoint["provenance"]["training"],
+    ):
+        assert training["test_partition"] == "sealed"
+        assert training["evaluated_partitions"] == EVALUATED_PARTITIONS
+    assert unsealed["training"]["test_partition"] == "read_after_selection"
+    assert unsealed["training"]["evaluated_partitions"] == [
+        "train",
+        "validation",
+        "test",
+    ]
+
+
+def fixture_with_unpreparable_test_partition(config):
+    """The Demo Fixture with test rows whose covariates cannot be scaled."""
+    from dataclasses import replace
+
+    from graphnamlss.testing import load_localized_congestion_spillover_demo_fixture
+
+    fixture = load_localized_congestion_spillover_demo_fixture(seed=DEMO_SEED)
+    splits = fixture.temporal_split_observations(
+        train=config.split.train,
+        validation=config.split.validation,
+        test=config.split.test,
+    )
+    test_times = {observation.time_index for observation in splits["test"]}
+
+    def unpreparable(covariates):
+        return {name: "sealed" for name in covariates}
+
+    return replace(
+        fixture,
+        observations=tuple(
+            replace(
+                observation,
+                local_covariates=unpreparable(observation.local_covariates),
+                neighbor_covariates=unpreparable(observation.neighbor_covariates),
+            )
+            if observation.time_index in test_times
+            else observation
+            for observation in fixture.observations
+        ),
+    )
+
+
+def test_a_sealed_run_never_prepares_the_test_partition(tmp_path):
+    config = load_experiment_config(write_config(tmp_path, name="probe"))
+    fixture = fixture_with_unpreparable_test_partition(config)
+
+    with pytest.raises((TypeError, ValueError)):
+        train_fixture_run(
+            tmp_path, name="unsealed", fixture=fixture, seal_test_partition=False
+        )
+    sealed, sealed_dir = train_fixture_run(
+        tmp_path, name="sealed", fixture=fixture, seal_test_partition=True
+    )
+
+    assert sorted(read_json(sealed_dir / "metrics.json")) == EVALUATED_PARTITIONS
+    assert sealed["training"]["test_partition"] == "sealed"
+
+
 def selected_by_validation_nll(history):
     return min(range(1, len(history)), key=lambda epoch: history[epoch]["validation_nll"])
 

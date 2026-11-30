@@ -124,7 +124,13 @@ def _load_wide_readings_hdf(
             "install the traffic data extra before training from .h5 files."
         ) from exc
 
-    frame = pd.read_hdf(path)
+    try:
+        frame = pd.read_hdf(path)
+    except ImportError as exc:
+        raise ConfigError(
+            "Reading canonical METR-LA HDF5 artifacts requires PyTables "
+            f"(the tables package) alongside pandas: {exc}"
+        ) from exc
     if frame.empty:
         raise ConfigError(f"METR-LA readings artifact is empty: {path}")
     sensors = tuple(str(column) for column in frame.columns)

@@ -277,6 +277,20 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
     return _experiment_config_from_mapping(raw, config_path)
 
 
+def experiment_config_from_mapping(
+    raw: dict[str, Any], *, config_path: str | Path
+) -> ExperimentConfig:
+    """Build a config from a parsed YAML mapping read from ``config_path``.
+
+    Relative artifact and output paths resolve against ``config_path``'s
+    directory, as they do for ``load_experiment_config``.
+    """
+
+    if not isinstance(raw, dict):
+        raise ConfigError("Experiment config must be a YAML mapping at the top level.")
+    return _experiment_config_from_mapping(raw, Path(config_path))
+
+
 def experiment_config_from_resolved(resolved: dict[str, Any]) -> ExperimentConfig:
     """Rebuild a config from its ``to_resolved_dict()`` form.
 

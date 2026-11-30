@@ -29,7 +29,7 @@ def test_metr_la_merit_probe_exposes_the_first_real_data_primary_comparison():
     assert contract.stage == "first_real_data_evidence_gate"
     assert contract.dataset == "metr_la"
     assert (
-        contract.primary_comparison.reference_model == "deterministic_namlss"
+        contract.primary_comparison.reference_model == "graph_ablated_graph_namlss"
     )
     assert (
         contract.primary_comparison.candidate_model
@@ -363,6 +363,18 @@ def test_loader_rejects_drift_from_the_metr_la_primary_comparison(tmp_path):
     )
 
     with pytest.raises(EvidenceContractError, match="primary comparison"):
+        load_merit_probe_evidence_contract(invalid_path)
+
+
+def test_loader_rejects_deterministic_namlss_as_the_primary_reference(tmp_path):
+    # ADR 0005: Deterministic NAMLSS is only a training sanity floor.
+    invalid_path = _write_mutated_contract(
+        tmp_path,
+        "reference_model: graph_ablated_graph_namlss",
+        "reference_model: deterministic_namlss",
+    )
+
+    with pytest.raises(EvidenceContractError, match="Graph-Ablated GraphNAMLSS"):
         load_merit_probe_evidence_contract(invalid_path)
 
 

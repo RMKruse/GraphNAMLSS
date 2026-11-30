@@ -1,7 +1,7 @@
 stage: first_real_data_evidence_gate
 dataset: metr_la
 primary_comparison:
-  reference_model: deterministic_namlss
+  reference_model: graph_ablated_graph_namlss
   candidate_model: tracer_bullet_graph_namlss
 secondary_context:
   - model: distributional_gnn_baseline

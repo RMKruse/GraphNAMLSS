@@ -200,12 +200,13 @@ def _validate_merit_probe_evidence_contract(
     if (
         contract.stage != "first_real_data_evidence_gate"
         or contract.dataset != "metr_la"
-        or comparison.reference_model != "deterministic_namlss"
+        or comparison.reference_model != "graph_ablated_graph_namlss"
         or comparison.candidate_model != "tracer_bullet_graph_namlss"
     ):
         raise EvidenceContractError(
-            "METR-LA Merit Probe primary comparison must be deterministic NAMLSS "
-            "versus Tracer-Bullet GraphNAMLSS at the first real-data evidence gate."
+            "METR-LA Merit Probe primary comparison must be Graph-Ablated "
+            "GraphNAMLSS versus Tracer-Bullet GraphNAMLSS at the first real-data "
+            "evidence gate (ADR 0005)."
         )
 
     expected_roles = {

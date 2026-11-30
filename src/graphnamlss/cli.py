@@ -98,6 +98,31 @@ def main(argv: list[str] | None = None) -> int:
         "--output", required=True, help="Directory for the restored artifacts."
     )
 
+    comparison_parser = subparsers.add_parser(
+        "primary-comparison",
+        help=(
+            "Run the METR-LA Merit Probe Primary Comparison for one seed: "
+            "Graph-Ablated GraphNAMLSS versus Tracer-Bullet GraphNAMLSS under "
+            "one protocol."
+        ),
+    )
+    comparison_parser.add_argument(
+        "--config", required=True, help="Path to a primary comparison config."
+    )
+    comparison_parser.add_argument(
+        "--seed", type=int, required=True, help="Seed that pairs both arms."
+    )
+    comparison_parser.add_argument(
+        "--test-partition",
+        required=True,
+        choices=("sealed", "evaluated"),
+        help=(
+            "sealed: prepare, score and write only the train and validation "
+            "partitions (Sealed Test Partition). evaluated: also score the test "
+            "partition after each arm's checkpoint is selected."
+        ),
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "dry-run":
@@ -120,6 +145,12 @@ def main(argv: list[str] | None = None) -> int:
         return _optimizer_spillover_diagnostic(Path(args.output), seeds=args.seeds)
     if args.command == "restore-checkpoint":
         return _restore_checkpoint(Path(args.run), Path(args.output))
+    if args.command == "primary-comparison":
+        return _primary_comparison(
+            Path(args.config),
+            seed=args.seed,
+            seal_test_partition=args.test_partition == "sealed",
+        )
 
     parser.error(f"Unknown command: {args.command}")
     return 2
@@ -245,6 +276,24 @@ def _restore_checkpoint(run_directory: Path, output_directory: Path) -> int:
         return 2
 
     print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+def _primary_comparison(
+    config_path: Path, *, seed: int, seal_test_partition: bool
+) -> int:
+    # Imported here so the other commands keep working without torch.
+    from graphnamlss.primary_comparison import run_primary_comparison
+
+    try:
+        manifest = run_primary_comparison(
+            config_path, seed=seed, seal_test_partition=seal_test_partition
+        )
+    except (ConfigError, OSError, ValueError) as exc:
+        print(f"Primary comparison error: {exc}", file=sys.stderr)
+        return 2
+
+    print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0
 
 

@@ -245,7 +245,11 @@ Demonstrator. Its machine-readable contract lives at
 `configs/metr_la_merit_probe.yaml` and is validated by
 `load_merit_probe_evidence_contract`.
 
-The primary comparison is deterministic NAMLSS versus Tracer-Bullet GraphNAMLSS.
+The primary comparison is Graph-Ablated GraphNAMLSS versus optimizer-trained
+Tracer-Bullet GraphNAMLSS (ADR 0005): the reference is the candidate with its
+graph stream removed, trained by the identical recipe and paired by seed.
+Deterministic NAMLSS serves only as a training sanity floor in the qualifying
+run, never as Merit Probe evidence.
 Distributional GNN is secondary distributional context; Point GNN is a
 point-accuracy guardrail rather than a distributional peer. The
 Further-Investment Gate looks first for an NLL or CRPS signal while treating
@@ -261,6 +265,43 @@ If that signal is unclear, the next step is diagnosis—not PEMS-BAY replication
 the full Primary Experiment Matrix, Bayesian graph streams, or medical
 applications. PEMS-BAY becomes the Replication Gate only after a promising
 METR-LA Merit Probe.
+
+### METR-LA Merit Probe Primary Comparison
+
+One command trains both primary arms for one seed under one protocol:
+
+```bash
+graphnamlss primary-comparison --config configs/metr_la_primary_comparison.yaml \
+  --seed 0 --test-partition sealed
+```
+
+`configs/metr_la_primary_comparison.yaml` holds everything the arms share:
+the METR-LA artifacts, temporal split, features, missingness and scaling
+policies, horizon and run recipe. It has no model section. The evidence
+contract names the two arms, and both train through
+`optimizer_trained_graph_namlss_training` with the same seed. The METR-LA
+artifacts are loaded once for both arms, scaling is fit on the training
+partition, and each arm selects its own checkpoint by its own validation NLL.
+The command stops before training when a required artifact is missing.
+
+`--test-partition sealed` keeps the Sealed Test Partition: each arm prepares,
+scores and writes only the train and validation partitions, and its provenance
+records that the test partition stayed sealed. `--test-partition evaluated`
+also scores the test partition, after each arm's checkpoint is selected. Only
+a seed in the Gate Seed Set may do that. The Qualification Seed (`0`) and any
+undeclared seed run sealed only.
+
+Artifacts go to `<output.directory>/seed-<seed>/`, and a comparison never
+overwrites an earlier one. There is one complete optimizer-trained run per arm
+(`graph_ablated_graph_namlss/` and `tracer_bullet_graph_namlss/`). Each has its
+resolved configuration, Selected Checkpoint, training history, metrics,
+predictions, and interpretability artifacts regenerated from the reloaded
+checkpoint. Each also has `primary_comparison_arm.json`, which names its role,
+seed and evidence contract. Alongside the arms, `primary_comparison.json`
+records the seed and its role, the test-partition status, the SHA-256 of the
+evidence contract and the comparison config, and the protocol both arms were
+verified to share. A single comparison is not a Further-Investment Gate
+decision.
 
 ### PEMS-BAY Replication Dataset
 

@@ -12,12 +12,13 @@ read only after the checkpoint is selected.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 import math
 import platform
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -424,9 +425,19 @@ def train_optimizer_trained_graph_namlss_on_traffic(
 
 
 def train_optimizer_trained_graph_namlss(
-    config: ExperimentConfig, fixture: Any, *, seed: int
+    config: ExperimentConfig,
+    fixture: Any,
+    *,
+    seed: int,
+    seal_test_partition: bool = False,
 ) -> dict[str, Any]:
-    """Train one arm on a traffic fixture and write its run artifacts."""
+    """Train one arm on a traffic fixture and write its run artifacts.
+
+    With ``seal_test_partition`` the run keeps the Sealed Test Partition: it
+    prepares, scores and writes only the train and validation partitions, and
+    its provenance records that the test partition stayed sealed. Training and
+    selection never read the test partition either way.
+    """
 
     validate_optimizer_trained_graph_namlss_config(config)
     splits = fixture.temporal_split_observations(
@@ -462,12 +473,14 @@ def train_optimizer_trained_graph_namlss(
     model.load_state_dict(selection["state_dict"])
     model.fit_reference(split_inputs["train"])
 
-    # The test partition is read only now, after the checkpoint is selected.
-    scaled_splits["test"], split_inputs["test"] = prepared("test")
+    if not seal_test_partition:
+        # The test partition is read only now, after the checkpoint is selected.
+        scaled_splits["test"], split_inputs["test"] = prepared("test")
 
     return _write_run(
         config,
         fixture,
+        missingness=_missingness_report(fixture, splits, list(split_inputs)),
         model=model,
         seeds=seeds,
         selection=selection,
@@ -602,10 +615,27 @@ def _schedule_digest(schedule: Sequence[Sequence[int]]) -> str:
     return hashlib.sha256(json.dumps(schedule).encode()).hexdigest()[:16]
 
 
+def _missingness_report(
+    fixture: Any, splits: Mapping[str, Any], read_split_names: Iterable[str]
+) -> dict[str, Any]:
+    """The fixture's missingness report over the partitions the run read."""
+
+    read_partitions = dataclasses.replace(
+        fixture,
+        observations=tuple(
+            observation
+            for split_name in read_split_names
+            for observation in splits[split_name].observations
+        ),
+    )
+    return dict(read_partitions.missingness_report().__dict__)
+
+
 def _write_run(
     config: ExperimentConfig,
     fixture: Any,
     *,
+    missingness: Mapping[str, Any],
     model: OptimizerTrainedGraphNAMLSS,
     seeds: Mapping[str, int],
     selection: Mapping[str, Any],
@@ -615,22 +645,6 @@ def _write_run(
 ) -> dict[str, Any]:
     output_directory = config.output.directory
     output_directory.mkdir(parents=True, exist_ok=True)
-    decompositions = {
-        split_name: _decomposition(model, inputs)
-        for split_name, inputs in split_inputs.items()
-    }
-    positions = {
-        split_name: _observation_positions(scaled_splits[split_name].observations, inputs)
-        for split_name, inputs in split_inputs.items()
-    }
-    predictions = {
-        split_name: _observation_predictions(decompositions[split_name], positions[split_name])
-        for split_name in split_inputs
-    }
-    metrics = {
-        split_name: _metrics_for_split(predictions[split_name], split.observations)
-        for split_name, split in scaled_splits.items()
-    }
     resolved = config.to_resolved_dict()
     resolved["train"] = True
     resolved["training_seed"] = seeds["seed"]
@@ -660,7 +674,10 @@ def _write_run(
         },
         "gradient_clip_norm": recipe.gradient_clip_norm,
         "centering": "batch_while_training_training_reference_otherwise",
-        "test_partition": "read_after_selection",
+        "test_partition": (
+            "read_after_selection" if "test" in split_inputs else "sealed"
+        ),
+        "evaluated_partitions": list(split_inputs),
         "seeds": dict(seeds),
         "parameter_count": _parameter_count(model),
     }
@@ -678,6 +695,23 @@ def _write_run(
         fixture=fixture,
         scaling_policy=scaling_policy,
     )
+    # The Selected Checkpoint is on disk before any partition is scored.
+    decompositions = {
+        split_name: _decomposition(model, inputs)
+        for split_name, inputs in split_inputs.items()
+    }
+    positions = {
+        split_name: _observation_positions(scaled_splits[split_name].observations, inputs)
+        for split_name, inputs in split_inputs.items()
+    }
+    predictions = {
+        split_name: _observation_predictions(decompositions[split_name], positions[split_name])
+        for split_name in split_inputs
+    }
+    metrics = {
+        split_name: _metrics_for_split(predictions[split_name], split.observations)
+        for split_name, split in scaled_splits.items()
+    }
     output: dict[str, Any] = {
         "run_name": config.output.run_name,
         "model": {
@@ -699,7 +733,7 @@ def _write_run(
         "missingness": {
             "target_policy": config.missingness.target,
             "covariate_policy": config.missingness.covariates,
-            "fixture": fixture.missingness_report().__dict__,
+            "fixture": dict(missingness),
         },
         "features": {
             "local": list(config.features.local),
