@@ -283,6 +283,8 @@ contract names the two arms, and both train through
 artifacts are loaded once for both arms, scaling is fit on the training
 partition, and each arm selects its own checkpoint by its own validation NLL.
 The command stops before training when a required artifact is missing.
+Reading the canonical `metr-la.h5` needs pandas and PyTables from the
+traffic extra: `python -m pip install -e ".[dev,traffic]"`.
 
 `--test-partition sealed` keeps the Sealed Test Partition: each arm prepares,
 scores and writes only the train and validation partitions, and its provenance
