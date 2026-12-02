@@ -46,10 +46,27 @@ def train_namlss_on_traffic(
     if config.training is not None:
         # Imported here so the closed-form paths keep working without torch.
         from graphnamlss.optimizer_training import (
+            OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING,
             train_optimizer_trained_graph_namlss_on_traffic,
         )
+        from graphnamlss.secondary_context_training import (
+            SECONDARY_CONTEXT_TRAINING_PATHS,
+            train_optimizer_trained_secondary_context_on_traffic,
+        )
 
-        return train_optimizer_trained_graph_namlss_on_traffic(config, seed=seed)
+        if config.training.path == OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING:
+            return train_optimizer_trained_graph_namlss_on_traffic(config, seed=seed)
+        if config.training.path in SECONDARY_CONTEXT_TRAINING_PATHS:
+            return train_optimizer_trained_secondary_context_on_traffic(
+                config, seed=seed
+            )
+        raise ConfigError(
+            "Unknown training.path; supported: "
+            + ", ".join(
+                (OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING, *SECONDARY_CONTEXT_TRAINING_PATHS)
+            )
+            + "."
+        )
     if _is_point_gnn_reference_config(config):
         return train_point_gnn_reference_on_traffic(config, seed=seed)
     if _is_distributional_gnn_baseline_config(config):

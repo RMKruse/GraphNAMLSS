@@ -105,6 +105,18 @@ def test_demo_command_produces_complete_concept_demo_bundle(tmp_path):
     )
     assert spillover_scale_contribution > routine_scale_contribution + 0.1
 
+    # The demo keeps its closed-form secondary fits under the Tracer-Bullet Fit
+    # Disclosure; only the Merit Probe optimizer-trains the secondary models.
+    for model in ("distributional_gnn_baseline", "point_gnn_reference"):
+        run_directory = run_directories[model]
+        summary = json.loads((run_directory / "train_summary.json").read_text())
+        resolved = json.loads((run_directory / "resolved_config.json").read_text())
+        assert "training" not in summary, model
+        assert "training" not in resolved, model
+        assert "intercept_mu" in summary["parameters"], model
+        assert summary["graph"]["self_feature_access"] == "neighbor_focused", model
+        assert not (run_directory / "selected_checkpoint.pt").exists(), model
+
     report_directory = output_directory / "report"
     report_path = report_directory / "tracer_bullet_evaluation_report.md"
     assert emitted["report_path"] == str(report_path)

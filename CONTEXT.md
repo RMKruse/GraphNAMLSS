@@ -241,8 +241,8 @@ The first real-data comparison that matters for the research investment decision
 _Avoid_: making the first go/no-go decision depend on the full baseline suite
 
 **METR-LA Merit Probe Secondary Context**:
-The supporting baseline context for the first real-data Merit Probe: Distributional GNN Baseline as a less interpretable graph distributional model, and Point GNN Reference as a point-accuracy guardrail.
-_Avoid_: treating the Point GNN Reference as a distributional peer
+The supporting baseline context for the first real-data Merit Probe: Distributional GNN Baseline as a less interpretable graph distributional model, and Point GNN Reference as a point-accuracy guardrail. Both are optimizer-trained under the primary arms' run recipe and read the same information as Tracer-Bullet GraphNAMLSS: each sensor's own local features alongside its neighbor features. So they differ from the candidate in additivity, not in what they see.
+_Avoid_: treating the Point GNN Reference as a distributional peer; secondary context models that see less than the candidate
 
 **Further-Investment Gate**:
 The first go/no-go standard for spending more research time on GraphNAMLSS: on the METR-LA Merit Probe, Tracer-Bullet GraphNAMLSS should show a Clear Distributional Signal in NLL or CRPS versus Graph-Ablated GraphNAMLSS, with the other primary signal not clearly worse, no Serious Guardrail Degradation, and interpretable local shape and graph contribution artifacts preserved. Its rules are declared before the run and evaluated over the Gate Seed Set.
@@ -624,6 +624,7 @@ _Avoid_: risk score, disease rate unless the modeling target is explicitly a rat
 - "statistical baseline" could mean with or without graph-derived covariates — resolved: include plain and **Graph-Feature Statistical Baseline** variants.
 - "GNN baseline" could mean point prediction or distributional prediction — resolved: use a **Distributional GNN Baseline** for the main neural graph comparison.
 - "point GNN" could be mistaken for a distributional competitor — resolved: treat it as a **Point GNN Reference**.
+- "the GNN baseline sees the graph" could mean neighbor features only, as in the Concept Demonstrator, or the sensor's own local features as well — resolved: the **METR-LA Merit Probe Secondary Context** models read both, so a gap to GraphNAMLSS reflects additivity, not missing inputs; the Concept Demonstrator keeps its neighbor-only secondary fits.
 - "NAMLSS reference" could mean the closed-form **Deterministic NAMLSS** or a model matched to the candidate except for its graph stream — resolved: the Merit Probe reference is **Graph-Ablated GraphNAMLSS**.
 - "clear distributional signal, preferably NLL or CRPS" left room for a pass on coverage or PIT alone — resolved: only NLL or CRPS can supply a **Clear Distributional Signal**.
 - "fail" and "inconclusive" were both used for any non-pass — resolved: see **Further-Investment Gate Outcome**.

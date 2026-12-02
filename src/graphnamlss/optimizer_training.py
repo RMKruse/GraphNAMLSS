@@ -392,13 +392,7 @@ def validate_optimizer_trained_graph_namlss_config(config: ExperimentConfig) -> 
         raise ConfigError(
             "Optimizer-trained GraphNAMLSS requires gaussian_location_scale."
         )
-    if config.optimizer.name != "adam":
-        raise ConfigError("optimizer_trained_graph_namlss_training uses optimizer.name=adam.")
-    if config.optimizer.learning_rate <= 0.0 or config.optimizer.max_epochs < 1:
-        raise ConfigError(
-            "Optimizer-trained GraphNAMLSS needs a positive learning rate and "
-            "max_epochs of at least 1."
-        )
+    validate_recipe_optimizer(config, model_name="GraphNAMLSS")
     if _has_graph_stream(config):
         if config.graph is None or not config.features.neighbor:
             raise ConfigError(
@@ -499,10 +493,44 @@ def _optimize(
 ) -> dict[str, Any]:
     """Adam on training NLL; validation NLL selects the epoch and stops training."""
 
+    return optimize_by_recipe(
+        model,
+        train_inputs,
+        config,
+        seeds,
+        objective="nll",
+        batch_loss=lambda batch: _nll(model(batch, centering="batch").eta, batch),
+        evaluate=lambda epoch: _evaluation_entry(
+            model, epoch, train_inputs, validation_inputs
+        ),
+    )
+
+
+def optimize_by_recipe(
+    model: Any,
+    train_inputs: GraphNAMLSSInputs,
+    config: ExperimentConfig,
+    seeds: Mapping[str, int],
+    *,
+    objective: str,
+    batch_loss: Any,
+    evaluate: Any,
+) -> dict[str, Any]:
+    """The Merit Probe run recipe, shared by every optimizer-trained model.
+
+    Adam minimizes ``batch_loss`` over batches of training time points, drawn
+    in an order fixed by the seed's ``data_order_seed``. After every epoch,
+    ``evaluate(epoch)`` returns that epoch's history entry, holding
+    ``train_<objective>`` and ``validation_<objective>``. The validation value
+    selects the checkpoint and stops training early. Epoch 0 records the
+    initialized model.
+    """
+
     recipe = config.training
+    criterion = f"validation_{objective}"
     optimizer = torch.optim.Adam(model.parameters(), lr=config.optimizer.learning_rate)
     data_order = torch.Generator().manual_seed(seeds["data_order_seed"])
-    history = [_evaluation_entry(model, 0, train_inputs, validation_inputs)]
+    history = [evaluate(0)]
     best: dict[str, Any] | None = None
     epochs_without_improvement = 0
     stop_reason = "max_epochs"
@@ -519,7 +547,7 @@ def _optimize(
                 else train_inputs.select_time_points(positions)
             )
             optimizer.zero_grad()
-            loss = _nll(model(batch, centering="batch").eta, batch)
+            loss = batch_loss(batch)
             loss.backward()
             if recipe.gradient_clip_norm is not None:
                 torch.nn.utils.clip_grad_norm_(
@@ -527,15 +555,15 @@ def _optimize(
                 )
             optimizer.step()
 
-        entry = _evaluation_entry(model, epoch, train_inputs, validation_inputs)
+        entry = evaluate(epoch)
         entry["batch_order_digest"] = _schedule_digest(schedule)
         history.append(entry)
-        if best is None or entry["validation_nll"] < (
-            best["validation_nll"] - recipe.early_stopping_min_delta
+        if best is None or entry[criterion] < (
+            best[criterion] - recipe.early_stopping_min_delta
         ):
             best = {
                 "epoch": epoch,
-                "validation_nll": entry["validation_nll"],
+                criterion: entry[criterion],
                 "state_dict": copy.deepcopy(model.state_dict()),
             }
             epochs_without_improvement = 0
@@ -551,16 +579,56 @@ def _optimize(
         "state_dict": best["state_dict"],
         "history": history,
         "summary": {
-            "criterion": SELECTION_CRITERION,
+            "criterion": criterion,
             "selected_epoch": best["epoch"],
-            "selected_validation_nll": selected["validation_nll"],
-            "selected_train_nll": selected["train_nll"],
-            "initial_train_nll": history[0]["train_nll"],
-            "initial_validation_nll": history[0]["validation_nll"],
+            f"selected_validation_{objective}": selected[criterion],
+            f"selected_train_{objective}": selected[f"train_{objective}"],
+            f"initial_train_{objective}": history[0][f"train_{objective}"],
+            f"initial_validation_{objective}": history[0][criterion],
             "epochs_run": len(history) - 1,
             "stop_reason": stop_reason,
         },
     }
+
+
+def recipe_record(config: ExperimentConfig, *, criterion: str) -> dict[str, Any]:
+    """How the run recipe trained a model, as its run summary records it."""
+
+    recipe = config.training
+    return {
+        "optimizer": {
+            "name": "adam",
+            "learning_rate": config.optimizer.learning_rate,
+        },
+        "stopping_rule": {
+            "criterion": criterion,
+            "early_stopping_patience": recipe.early_stopping_patience,
+            "early_stopping_min_delta": recipe.early_stopping_min_delta,
+            "max_epochs": config.optimizer.max_epochs,
+            "selectable_epochs": "every epoch after the first update",
+        },
+        "batching": {
+            "batch_time_points": recipe.batch_time_points,
+            "order": (
+                "full_batch"
+                if recipe.batch_time_points is None
+                else "shuffled_time_points_from_data_order_seed"
+            ),
+        },
+        "gradient_clip_norm": recipe.gradient_clip_norm,
+    }
+
+
+def validate_recipe_optimizer(config: ExperimentConfig, *, model_name: str) -> None:
+    """The run recipe's optimizer settings, which every optimizer-trained model shares."""
+
+    if config.optimizer.name != "adam":
+        raise ConfigError(f"{config.training.path} uses optimizer.name=adam.")
+    if config.optimizer.learning_rate <= 0.0 or config.optimizer.max_epochs < 1:
+        raise ConfigError(
+            f"Optimizer-trained {model_name} needs a positive learning rate and "
+            "max_epochs of at least 1."
+        )
 
 
 def _evaluation_entry(
@@ -653,26 +721,7 @@ def _write_run(
         "path": OPTIMIZER_TRAINED_GRAPH_NAMLSS_TRAINING,
         "objective": "gaussian_location_scale_nll",
         "objective_partition": "train",
-        "optimizer": {
-            "name": "adam",
-            "learning_rate": config.optimizer.learning_rate,
-        },
-        "stopping_rule": {
-            "criterion": SELECTION_CRITERION,
-            "early_stopping_patience": recipe.early_stopping_patience,
-            "early_stopping_min_delta": recipe.early_stopping_min_delta,
-            "max_epochs": config.optimizer.max_epochs,
-            "selectable_epochs": "every epoch after the first update",
-        },
-        "batching": {
-            "batch_time_points": recipe.batch_time_points,
-            "order": (
-                "full_batch"
-                if recipe.batch_time_points is None
-                else "shuffled_time_points_from_data_order_seed"
-            ),
-        },
-        "gradient_clip_norm": recipe.gradient_clip_norm,
+        **recipe_record(config, criterion=SELECTION_CRITERION),
         "centering": "batch_while_training_training_reference_otherwise",
         "test_partition": (
             "read_after_selection" if "test" in split_inputs else "sealed"
@@ -866,27 +915,8 @@ def _save_checkpoint(
             "selected_epoch": selection["selected_epoch"],
             "selection_criterion": selection["criterion"],
             "provenance": dict(provenance),
-            "scaling_policy": {
-                "target": {
-                    "mean": scaling_policy.target.mean,
-                    "scale": scaling_policy.target.scale,
-                },
-                "features": {
-                    name: {"mean": statistic.mean, "scale": statistic.scale}
-                    for name, statistic in scaling_policy.features.items()
-                },
-            },
-            "graph": {
-                "node_ids": list(fixture.sensors),
-                "edges": [
-                    {
-                        "source": edge.source,
-                        "target": edge.target,
-                        "weight": float(edge.weight),
-                    }
-                    for edge in fixture.adjacency
-                ],
-            },
+            "scaling_policy": scaling_policy_payload(scaling_policy),
+            "graph": graph_payload(fixture),
             "state_dict": model.state_dict(),
         },
         path,
@@ -896,6 +926,37 @@ def _save_checkpoint(
         "format": CHECKPOINT_FORMAT,
         "epoch": selection["selected_epoch"],
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def scaling_policy_payload(scaling_policy: Any) -> dict[str, Any]:
+    """The training-partition scaling statistics a checkpoint carries."""
+
+    return {
+        "target": {
+            "mean": scaling_policy.target.mean,
+            "scale": scaling_policy.target.scale,
+        },
+        "features": {
+            name: {"mean": statistic.mean, "scale": statistic.scale}
+            for name, statistic in scaling_policy.features.items()
+        },
+    }
+
+
+def graph_payload(fixture: Any) -> dict[str, Any]:
+    """The sensor graph a checkpoint carries."""
+
+    return {
+        "node_ids": list(fixture.sensors),
+        "edges": [
+            {
+                "source": edge.source,
+                "target": edge.target,
+                "weight": float(edge.weight),
+            }
+            for edge in fixture.adjacency
+        ],
     }
 
 

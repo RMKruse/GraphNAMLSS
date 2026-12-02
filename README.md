@@ -305,6 +305,30 @@ evidence contract and the comparison config, and the protocol both arms were
 verified to share. A single comparison is not a Further-Investment Gate
 decision.
 
+### Optimizer-Trained Secondary Context
+
+The Distributional GNN Baseline and the Point GNN Reference train by the
+primary arms' run recipe (ADR 0005). They use the same Adam settings, data
+order per seed, batching, gradient clipping, stopping rule and epoch budget.
+A config selects this with `training.path`:
+
+- `optimizer_trained_distributional_gnn_training` minimizes Gaussian
+  location-scale NLL and selects its checkpoint by validation NLL.
+- `optimizer_trained_point_gnn_training` minimizes squared error and selects
+  its checkpoint by validation MSE.
+
+Only the training partition updates parameters, and the test partition is
+read after the checkpoint is selected. Each sensor's node features are its own
+local features followed by its neighbor features
+(`graph_stream_self_feature_access: self_inclusive`), so both models see what
+Tracer-Bullet GraphNAMLSS sees. `graphnamlss train --config <config>` writes
+the resolved configuration, training history, metrics, predictions and
+`selected_checkpoint.pt`, with its SHA-256 in `train_summary.json`.
+
+The Concept Demonstrator keeps its closed-form, neighbor-only secondary fits,
+and so do `configs/metr_la_distributional_gnn.yaml` and
+`configs/metr_la_point_gnn.yaml`. Neither is Merit Probe evidence.
+
 ### PEMS-BAY Replication Dataset
 
 The PEMS-BAY replication config lives at `configs/pems_bay.yaml` and uses the
